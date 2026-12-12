@@ -64,6 +64,7 @@
           placeholder="Plan a complete 7 days Japan trip including flights, hotels and sightseeing under 2 lakhs..."
         ></textarea>
 
+        <!-- When you will click on 'Generate Draft' button it will call sendMessage function which will call backend API '/api/travel' -->
         <button id="sendBtn" onclick="sendMessage()">
           <span id="btnText">Generate Draft</span>
           <span id="btnLoader" class="loader hidden"></span>
@@ -145,10 +146,13 @@
           placeholder="Add revision feedback, for example: reduce the hotel cost and add one free day..."
         ></textarea>
 
+        <!-- Provide approval , once you click on it it will call submitApproval function which will call backend API '/api/travel/approve' -->
         <div class="approval-actions">
+
           <button id="approveBtn" class="approve-btn" onclick="submitApproval(true)">
             Approve & Generate Final
           </button>
+
           <!-- Feedback must be provided -->
           <button id="reviseBtn" class="revise-btn" onclick="submitApproval(false)"> 
             Revise Using Feedback 
