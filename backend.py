@@ -78,7 +78,7 @@ class TravelState(TypedDict, total=False):
     guardrail_reason: str
     selected_agents: list[str]
     trip_constraints: dict[str, Any]
-    supervisor_reasoning: str
+    supervisor_reasoning: str # Explanation given by Supervisor Agent
 
     # Original specialist results
     flight_results: str
@@ -88,7 +88,7 @@ class TravelState(TypedDict, total=False):
 
     # New budget + HITL state
     budget_results: str
-    approval_request: str
+    approval_request: str # For HITL
     approved: bool
     human_feedback: str
     final_response: str
@@ -100,7 +100,11 @@ class TravelState(TypedDict, total=False):
 # Shared Helpers
 # ===========================================================================
 
-KNOWN_AGENTS = {
+# Agents are registered here to ensure that only known agents are selected and executed. 
+# This prevents any unexpected behavior from unknown or unregistered agents.
+# Stored in 'Set' data type for O(1) lookup time when checking if an agent is known 
+#    and to avoid duplicates. The order of agents in this set does not matter, as the execution order is defined separately in AGENT_ORDER.
+KNOWN_AGENTS = { 
     "flight_agent",
     "hotel_agent",
     "weather_agent",
@@ -108,6 +112,8 @@ KNOWN_AGENTS = {
     "itinerary_agent",
 }
 
+# Fixed execution order for agents to ensure consistent results.
+# selected_agents tells which agents are needed, while AGENT_ORDER tells in what order they should run.
 AGENT_ORDER = [
     "flight_agent",
     "hotel_agent",
@@ -116,7 +122,9 @@ AGENT_ORDER = [
     "itinerary_agent",
 ]
 
-
+# Helper function to invoke the LLM with a system prompt and user prompt, returning the text response.
+# Instead of invoking the LLM directly in each agent and again and again, 
+#   this function centralizes the call and ensures consistent handling of system and user messages.
 def _llm_text(system_prompt: str, user_prompt: str) -> str:
     response = llm.invoke(
         [
@@ -127,6 +135,8 @@ def _llm_text(system_prompt: str, user_prompt: str) -> str:
     return str(response.content)
 
 
+# Helper function to extract the first complete JSON object from the LLM's text response.
+# This is useful for agents that return structured data in JSON format, allowing for easy parsing and validation.
 def _json_from_llm(text: str) -> dict[str, Any]:
     """Extract the first complete JSON object returned by the model."""
     start = text.find("{")
@@ -137,7 +147,8 @@ def _json_from_llm(text: str) -> dict[str, Any]:
 
     return json.loads(text[start : end + 1])
 
-
+# Helper function to create an empty trip constraints dictionary.
+# This can be passed to the supervisor agent or used as a default when no constraints are provided.
 def _empty_constraints() -> dict[str, Any]:
     return {
         "destination": "",
@@ -148,6 +159,28 @@ def _empty_constraints() -> dict[str, Any]:
         "special_preferences": [],
     }
 
+
+# ===========================================================================
+# Guardrail Blocked Response
+# ===========================================================================
+def guardrail_blocked_agent(state: TravelState):
+
+    # If the guardrail blocks the request, provide a clear reason to the user. 
+    reason = state.get("final_response") or state.get("guardrail_reason") or (
+        "This request was blocked by the travel input guardrail."
+    )
+
+    return {
+        "final_response": reason,
+        "messages": [
+            AIMessage(content=reason)
+        ],
+    }
+
+
+# =========================================================================== 
+# AI AGENTS 
+# ===========================================================================
 
 # ===========================================================================
 # 1. Supervisor Agent + Input Guardrail
@@ -260,13 +293,19 @@ def supervisor_agent(state: TravelState):
 
         parsed = _json_from_llm(supervisor_raw)
 
-        requested_agents = parsed.get("selected_agents", [])
+        # Extracting the agents selected by the Supervisor Agent
+        requested_agents = parsed.get("selected_agents", []) 
 
+        # Filter the requested agents to include only those that are known and registered in KNOWN_AGENTS.
+        # Rearrange the 'requested_agents' to match the order defined in AGENT_ORDER, ensuring consistent execution order.
         selected_agents = [
             name for name in AGENT_ORDER
             if name in requested_agents and name in KNOWN_AGENTS
         ]
 
+        # At last no matter what it is we will require 'itinerary_agent' so check if it has been added or not.
+        # So everytime we will require 'itinerary_agent' to generate the plan, whether it has been selected or not.
+        # If the 'itinerary_agent' is not already selected, add it to the list of selected agents.
         # The itinerary agent integrates whichever specialist results were selected.
         if "itinerary_agent" not in selected_agents:
             selected_agents.append("itinerary_agent")
@@ -278,6 +317,7 @@ def supervisor_agent(state: TravelState):
         if isinstance(parsed_constraints, dict):
             constraints.update(parsed_constraints)
 
+        # Extract the reasoning provided by the Supervisor Agent, which explains why certain agents were selected and what constraints were identified.
         reasoning = str(parsed.get("reasoning", "")).strip()
 
         llm_calls += 1
@@ -304,23 +344,6 @@ def supervisor_agent(state: TravelState):
         "supervisor_reasoning": reasoning,
         "messages": [AIMessage(content="Supervisor created the agent plan.")],
         "llm_calls": llm_calls,
-    }
-
-
-# ===========================================================================
-# Guardrail Blocked Response
-# ===========================================================================
-def guardrail_blocked_agent(state: TravelState):
-
-    reason = state.get("final_response") or state.get("guardrail_reason") or (
-        "This request was blocked by the travel input guardrail."
-    )
-
-    return {
-        "final_response": reason,
-        "messages": [
-            AIMessage(content=reason)
-        ],
     }
 
 
@@ -561,7 +584,7 @@ def itinerary_agent(state: TravelState):
                 Hotel Results:
                 {state.get('hotel_results', '')}
 
-                    Weather Results:
+                Weather Results:
                 {state.get('weather_results', '')}
 
                 Budget Results:
@@ -625,7 +648,6 @@ def human_approval_agent(state: TravelState):
 # ===========================================================================
 # 7. Final Response Agent - Original Format Kept, HITL Feedback Added
 # ===========================================================================
-
 def final_agent(state: TravelState):
 
     if state.get("approved", False):
@@ -704,6 +726,8 @@ def final_agent(state: TravelState):
 # Dynamic Supervisor Routing
 # ===========================================================================
 
+
+# ROUTE_MAP converts route name → graph node
 ROUTE_MAP = {
     "guardrail_blocked": "guardrail_blocked",
     "flight_agent": "flight_agent",
@@ -713,16 +737,37 @@ ROUTE_MAP = {
     "itinerary_agent": "itinerary_agent",
 }
 
+# selected_agents just provide the selected agents and based on the AGENT_ORDER, we can determine which agent to route to next.
+
 
 def _selected_agents(state: TravelState) -> list[str]:
 
+    # Takes seleceted_agents state from state graph and for every selected agent from selected_agents it checks with every agent in AGENT_ORDER 
+    # Is flight_agent selected?      Yes → keep it
+    # Is hotel_agent selected?       Yes → keep it
+    # Is weather_agent selected?     Yes → keep it
+    # Is budget_agent selected?      Yes → keep it
+    # Is itinerary_agent selected?   Yes → keep it
+
+    # Returns a list of selected agents in the order defined by AGENT_ORDER.
+    # Final sorts selected_agents in order of AGENT_ORDER 
+
     selected = state.get("selected_agents", [])
 
+    # I think it doesn't sort selected agents, it filters the selected agents to include only those that are known and registered in KNOWN_AGENTS. 
+    # The order of agents in AGENT_ORDER is used to determine the execution order, but the function itself does not sort the selected agents. 
+    # It simply returns a list of selected agents that are present in AGENT_ORDER and are also in the selected list from the state. 
+    # Filter the selected agents to include only those that are known and registered in KNOWN_AGENTS.
     return [agent for agent in AGENT_ORDER if agent in selected]
 
+# Router Function - A plain python function that reads the latest state and returns a string naming the target node or termination signal(END).
 
+# Returns the first selected agent from the list of selected agents in the state, or "itinerary_agent" if no agents are selected.
 def route_from_supervisor(state: TravelState) -> str:
 
+    # If the guardrail blocks the request, route to the guardrail_blocked node to handle the blocked request.
+    # If guardrail_allowed is False, it means the request was blocked by the guardrail, so we route to the "guardrail_blocked" node.
+    # Route directly to end.
     if not state.get("guardrail_allowed", True):
         return "guardrail_blocked"
 
@@ -731,18 +776,23 @@ def route_from_supervisor(state: TravelState) -> str:
     return selected[0] if selected else "itinerary_agent"
 
 
+# Returns the name of next agent( Here: key for ROUTE_MAP and from ROUTE_MAP we will get value for the respective key) needed based on the current agent and the list of selected agents in the state. 
+# If no further agents are needed, it returns "itinerary_agent".
 def route_after_agent(current_agent: str):
-    
+
+    # Returns a routing function that determines the next agent to invoke based on the current agent and the selected agents in the state.
     def route(state: TravelState) -> str:
 
         selected = _selected_agents(state)
 
         current_index = AGENT_ORDER.index(current_agent)
 
+        # Iterate through the remaining agents in AGENT_ORDER after the current agent's index.
         for next_agent in AGENT_ORDER[current_index + 1 :]:
             if next_agent in selected:
                 return next_agent
 
+        # If no further agents are needed, route to the itinerary agent to generate the final plan.
         return "itinerary_agent"
 
     return route
@@ -751,8 +801,15 @@ def route_after_agent(current_agent: str):
 # ===========================================================================
 # Build Graph
 # ===========================================================================
+
+# route_from_supervisor and route_after_agent just returns the key of ROUTE_MAP and 
+# that key is passed to route map and it return the value of ROUTE_MAP i.e actual node name which will call that particular agent 
+
 graph = StateGraph(TravelState)
 
+
+# Adding Nodes to the graph for each agent.
+# Each node corresponds to a specific agent function that processes the travel planning request.
 graph.add_node("supervisor", supervisor_agent)
 graph.add_node("guardrail_blocked", guardrail_blocked_agent)
 graph.add_node("flight_agent", flight_agent)
@@ -763,21 +820,45 @@ graph.add_node("itinerary_agent", itinerary_agent)
 graph.add_node("human_approval", human_approval_agent)
 graph.add_node("final_agent", final_agent)
 
+
+# Adding Edges to the graph to define the flow of execution between agents.
+
 graph.add_edge(START, "supervisor")
 
-graph.add_conditional_edges("supervisor", route_from_supervisor, ROUTE_MAP)
+# graph.add_conditional_edges(...)
+# 
+#   Current Node
+#       ↓
+#   Route Function executes and Returns some string
+#       ↓
+#   LangGraph decides next node
+# 
 
 graph.add_conditional_edges(
-    "flight_agent", route_after_agent("flight_agent"), ROUTE_MAP
+    "supervisor", 
+    route_from_supervisor, # Returns the first selected agent from list of selected_agents or "itinerary_agent" if no agents are selected.
+    ROUTE_MAP
+)
+
+graph.add_conditional_edges(
+    "flight_agent", 
+    route_after_agent("flight_agent"), 
+    ROUTE_MAP
 )
 graph.add_conditional_edges(
-    "hotel_agent", route_after_agent("hotel_agent"), ROUTE_MAP
+    "hotel_agent", 
+    route_after_agent("hotel_agent"), 
+    ROUTE_MAP
 )
 graph.add_conditional_edges(
-    "weather_agent", route_after_agent("weather_agent"), ROUTE_MAP
+    "weather_agent", 
+    route_after_agent("weather_agent"), 
+    ROUTE_MAP
 )
 graph.add_conditional_edges(
-    "budget_agent", route_after_agent("budget_agent"), ROUTE_MAP
+    "budget_agent", 
+    route_after_agent("budget_agent"), 
+    ROUTE_MAP
 )
 
 graph.add_edge("itinerary_agent", "human_approval")
@@ -786,6 +867,7 @@ graph.add_edge("human_approval", "final_agent")
 
 graph.add_edge("final_agent", END)
 
+# If the guardrail blocks the request, route to the guardrail_blocked node to handle the blocked request.
 graph.add_edge("guardrail_blocked", END)
 
 # ===========================================================================
@@ -925,7 +1007,7 @@ def resume_travel_agent(
     
     result = travel_graph.invoke(
 
-        Command(
+        Command( # Resume the paused thread with the provided approval and feedback.
             resume={
 
                 "approved": approved,
