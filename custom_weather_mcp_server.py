@@ -10,11 +10,10 @@ from mcp.server.fastmcp import FastMCP
 BASE_DIR = Path(__file__).resolve().parent
 load_dotenv(BASE_DIR / ".env")
 
-mcp = FastMCP("Weather MCP Server")
 
-OPENWEATHER_API_KEY = os.getenv(
-    "OPENWEATHER_API_KEY"
-)
+OPENWEATHER_API_KEY = os.getenv("OPENWEATHER_API_KEY")
+
+mcp = FastMCP("Weather MCP Server")
 
 REQUEST_TIMEOUT_SECONDS = 20
 
@@ -29,6 +28,7 @@ def _get_api_key() -> str:
     return OPENWEATHER_API_KEY
 
 
+# This function is used to make a request to the OpenWeather API and return the JSON response.
 def _request_json(
     url: str,
     params: dict[str, Any],
@@ -145,6 +145,7 @@ def get_forecast(
 
 if __name__ == "__main__":
     # mcp_client.py launches this as a stdio subprocess.
+    # To run this server standalone in local
     mcp.run(
         transport="stdio",
     )

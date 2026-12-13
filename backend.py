@@ -738,8 +738,6 @@ ROUTE_MAP = {
 }
 
 # selected_agents just provide the selected agents and based on the AGENT_ORDER, we can determine which agent to route to next.
-
-
 def _selected_agents(state: TravelState) -> list[str]:
 
     # Takes seleceted_agents state from state graph and for every selected agent from selected_agents it checks with every agent in AGENT_ORDER 
@@ -889,9 +887,10 @@ checkpointer.setup()
 travel_graph = graph.compile(checkpointer=checkpointer)
 
 
-# ===========================================================================
+# ======================================================================================================================================================
 # FastAPI - Facing Helpers
-# ===========================================================================
+# ======================================================================================================================================================
+
 
 def _interrupt_payload(result: dict[str, Any]) -> dict[str, Any] | None:
 
@@ -950,6 +949,7 @@ def _serialize_result(
         "llm_calls": result.get("llm_calls", 0),
     }
 
+
 #------------------------------------------------------------------------------------------------------------------------------------------------------
 
 
@@ -1006,7 +1006,6 @@ def resume_travel_agent(
     }
     
     result = travel_graph.invoke(
-
         Command( # Resume the paused thread with the provided approval and feedback.
             resume={
 
@@ -1016,9 +1015,7 @@ def resume_travel_agent(
 
             }
         ),
-
         config=config,
-
     )
 
     return _serialize_result(result, thread_id)
